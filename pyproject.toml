@@ -13,13 +13,13 @@
         "Programming Language :: Python :: 3",
     ]
     dependencies    = [
-        "accelerate==0.34.2",
+        "accelerate>=1.5",
         "click<8.2",
         "clifpy==2.1.0",
         "cocoa-tokenizer>=26.12",
         "cotorra>=26.12",
         "flwr[simulation]==1.18.0",
-        "huggingface_hub>=0.23.2,<1.0",
+        "huggingface_hub>=1.5",
         "kaleido",
         "plotly",
         "protobuf==4.25.3",
@@ -27,8 +27,7 @@
         "rich",
         "scikit-learn",
         "torch",
-        "transformers==4.45.2",
-        "typer==0.12.5",
+        "transformers>=5.5.4",
     ]
     description     = "choreographed federated learning of generative event models"
     keywords        = [
@@ -40,8 +39,8 @@
     license-files   = [ "LICEN[CS]E.*" ]
     name            = "coreopsis"
     readme          = { file = "README.md", content-type = "text/markdown" }
-    requires-python = ">=3.11"
-    version         = "26.6.0"
+    requires-python = ">=3.11,<3.12"
+    version         = "26.12.0"
 
     [project.scripts]
         coreopsis = "coreopsis.cli:main"
@@ -145,3 +144,7 @@
 
 [tool.tombi.schema]
     enabled = false
+
+[tool.uv.sources]
+    cocoa-tokenizer = { path = "../cocoa", editable = true }
+    cotorra         = { path = "../cotorra", editable = true }

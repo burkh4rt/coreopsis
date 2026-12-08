@@ -41,17 +41,17 @@ class FlowerClient(NumPyClient):
     def _release(self):
         """
         hand this client's model back to the allocator before the next one
-        loads; two things outlive the client and have to be cut by hand:
-        (1) cotorra's Trainer and hf's hold each other, since hf keeps
-            cotorra's bound `collate_fn`/`model_init` as its
-            `data_collator`/`model_init`, and
-        (2) accelerate's `GradientState` keeps its `_shared_state` on the
-            *class*, and `train()` leaves this round's dataloader in its
-            `dataloader_references`; that dataloader's collate_fn is the same
-            bound method, so a process-global pins the whole graph (weights,
-            grads, optimizer state) for the rest of the run
-        one `ClientAppActor` serves every client when `num-gpus` is the whole
-        device, so skipping either one fills the gpu within a round or two
+        loads; cotorra's Trainer and hf's hold each other, since hf keeps
+        cotorra's bound `collate_fn`/`model_init` as its
+        `data_collator`/`model_init`, so the model only goes once that cycle is
+        cut. one `ClientAppActor` serves every client when `num-gpus` is the
+        whole device, so leaving it fills the gpu within a round or two.
+        accelerate<1.5 pinned the graph a second way: `GradientState` keeps its
+        `_shared_state` on the *class*, and `train()` left this round's
+        dataloader (whose collate_fn is that same bound method) in its
+        `dataloader_references`. from 1.5 on those are weakrefs, and
+        `active_dataloader` a read-only property derived from them, so it can't
+        be assigned to; an exception here would replace the round's result
         """
         trainer = self.ct.trainer
         # guarded: this runs in a `finally`, so a version drift in accelerate
@@ -59,8 +59,9 @@ class FlowerClient(NumPyClient):
         if (accelerator := getattr(trainer, "accelerator", None)) is not None:
             accelerator.free_memory()
             if (gs := getattr(accelerator, "gradient_state", None)) is not None:
-                gs.active_dataloader = None  # writes through to _shared_state
-                gs.dataloader_references = [None]  # per GradientState.__init__
+                # weakrefs now, so this only drops the dead ones each `train()`
+                # leaves behind; resets them as `GradientState.__init__` does
+                gs.dataloader_references = [None]
         trainer.data_collator = None
         trainer.optimizer = trainer.lr_scheduler = None
         trainer.model = trainer.model_wrapped = None
