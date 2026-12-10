@@ -4,7 +4,6 @@ subject_id: hospitalization_id # the atomic unit of interest
 group_id: patient_id # multiple subjects can belong to a group
 default_timezone: UTC # CLIF standard
 default_time_unit: ms # options: 'us', 'ns', 'ms'
-drop_duplicate_events: false
 
 subject_splits:
   train_frac: !!float 0.7
@@ -62,11 +61,6 @@ entries:
     time: admission_dttm
 
   - table: clif_adt
-    prefix: HOSP
-    code: hospital_id
-    time: in_dttm
-
-  - table: clif_adt
     prefix: XFR-IN
     code: location_category
     time: in_dttm
@@ -79,7 +73,7 @@ entries:
   - table: clif_code_status
     prefix: CODE
     code: code_status_category
-    time: admission_dttm
+    time: start_dttm # changed from admission_dttm
     reference_key: patient_id
 
   - table: clif_crrt_therapy
@@ -102,27 +96,38 @@ entries:
     numeric_value: lab_value_numeric
     time: lab_result_dttm
 
-  # continuous medications
-  - table: clif_medication_admin_continuous
-    prefix: MED-CTS//start
-    filter_expr: pl.col("mar_action_category") == "start"
+  # converted continuous medications
+  - table: clif_medication_admin_continuous_converted
+    prefix: MED-CTS
+    filter_expr: pl.col("_convert_status") == "success"
     code: med_category
-    numeric_value: med_dose
+    numeric_value: med_dose_converted
     time: admin_dttm
 
-  - table: clif_medication_admin_continuous
-    prefix: MED-CTS//stop
-    filter_expr: pl.col("mar_action_category") == "stop"
+  # unconverted continuous medications
+  - table: clif_medication_admin_continuous_converted
+    prefix: MED-CTS
+    filter_expr: ~(pl.col("_convert_status") == "success")
     code: med_category
-    numeric_value: med_dose
     time: admin_dttm
 
-  # administered intermittent medications
-  - table: clif_medication_admin_intermittent
+  # converted, administered intermittent medications
+  - table: clif_medication_admin_intermittent_converted
     prefix: MED-INT
-    filter_expr: pl.col("mar_action_category") == "given"
+    filter_expr:
+      - pl.col("mar_action_category") == "given"
+      - pl.col("_convert_status") == "success"
     code: med_category
-    numeric_value: med_dose
+    numeric_value: med_dose_converted
+    time: admin_dttm
+
+  # unconverted, administered intermittent medications
+  - table: clif_medication_admin_intermittent_converted
+    prefix: MED-INT
+    filter_expr:
+      - pl.col("mar_action_category") == "given"
+      - pl.col("_convert_status") != "success"
+    code: med_category
     time: admin_dttm
 
   # quantitative assessments
@@ -202,7 +207,7 @@ entries:
     time: discharge_dttm
 
   # vasopressor initiation
-  - table: clif_medication_admin_continuous
+  - table: clif_medication_admin_continuous_converted
     prefix: LABEL
     filter_expr: >-
       pl.col("med_category").is_in(["angiotensin", "dopamine", "epinephrine", "norepinephrine",
@@ -225,12 +230,16 @@ entries:
     code: code
     time: recorded_dttm
 
+  # the thresholds below take finite readings alone, since polars orders NaN above
+  # every number and an infinity lies past any bound
+
   # 1st hyperkalemia; potassium >= 6.5 mEq/L
   # NB: for potassium, mEq/L = mmol/L
   - table: clif_labs
     prefix: LABEL
     filter_expr:
       - pl.col("lab_category") == "potassium"
+      - pl.col("lab_value_numeric").is_finite()
       - pl.col("lab_value_numeric") >= 6.5
     with_col_expr: pl.lit("hyperK_init").alias("code")
     agg_expr:
@@ -244,6 +253,7 @@ entries:
     prefix: LABEL
     filter_expr:
       - pl.col("lab_category") == "potassium"
+      - pl.col("lab_value_numeric").is_finite()
       - pl.col("lab_value_numeric") < 2.5
     with_col_expr: pl.lit("hypoK_init").alias("code")
     agg_expr:
@@ -257,6 +267,7 @@ entries:
     prefix: LABEL
     filter_expr:
       - pl.col("lab_category") == "hemoglobin"
+      - pl.col("lab_value_numeric").is_finite()
       - pl.col("lab_value_numeric") < 7.0
     with_col_expr: pl.lit("anemia_init").alias("code")
     agg_expr:
@@ -271,6 +282,7 @@ entries:
     prefix: LABEL
     filter_expr:
       - pl.col("lab_category") == "sodium"
+      - pl.col("lab_value_numeric").is_finite()
       - pl.col("lab_value_numeric") < 120.
     with_col_expr: pl.lit("hypoNA_init").alias("code")
     agg_expr:
@@ -284,6 +296,7 @@ entries:
     prefix: LABEL
     filter_expr:
       - pl.col("lab_category") == "sodium"
+      - pl.col("lab_value_numeric").is_finite()
       - pl.col("lab_value_numeric") >= 160.
     with_col_expr: pl.lit("hyperNA_init").alias("code")
     agg_expr:
@@ -297,6 +310,7 @@ entries:
     prefix: LABEL
     filter_expr:
       - pl.col("vital_category") == "heart_rate"
+      - pl.col("vital_value").is_finite()
       - pl.col("vital_value") >= 130
     with_col_expr: pl.lit("tachy_init").alias("code")
     agg_expr:
@@ -308,9 +322,11 @@ entries:
   # 1st hypertension; sbp >= 180mmHg or dbp >= 120mmHg
   - table: clif_vitals
     prefix: LABEL
-    filter_expr: >-
-      ((pl.col("vital_category") == "sbp") & (pl.col("vital_value") >= 180)) |
-      ((pl.col("vital_category") == "dbp") & (pl.col("vital_value") >= 120))
+    filter_expr:
+      - pl.col("vital_value").is_finite()
+      - >-
+        ((pl.col("vital_category") == "sbp") & (pl.col("vital_value") >= 180)) |
+        ((pl.col("vital_category") == "dbp") & (pl.col("vital_value") >= 120))
     with_col_expr: pl.lit("hypertension_init").alias("code")
     agg_expr:
       - pl.col("code").sort_by("recorded_dttm").first()
@@ -321,12 +337,25 @@ entries:
   # 1st hypotension; map <65mmHg or sbp < 90mmHg
   - table: clif_vitals
     prefix: LABEL
-    filter_expr: >-
-      ((pl.col("vital_category") == "map") & (pl.col("vital_value") < 65)) |
-      ((pl.col("vital_category") == "sbp") & (pl.col("vital_value") < 90))
+    filter_expr:
+      - pl.col("vital_value").is_finite()
+      - >-
+        ((pl.col("vital_category") == "map") & (pl.col("vital_value") < 65)) |
+        ((pl.col("vital_category") == "sbp") & (pl.col("vital_value") < 90))
     with_col_expr: pl.lit("hypotension_init").alias("code")
     agg_expr:
       - pl.col("code").sort_by("recorded_dttm").first()
       - pl.col("recorded_dttm").min()
     code: code
     time: recorded_dttm
+
+  # 1st sepsis event
+  - table: clif_sofa
+    prefix: LABEL
+    filter_expr: pl.col("sofa_total") >= 2
+    with_col_expr: pl.lit("sepsis_onset").alias("code")
+    agg_expr:
+      - pl.col("code").sort_by("event_time").first()
+      - pl.col("event_time").min()
+    code: code
+    time: event_time

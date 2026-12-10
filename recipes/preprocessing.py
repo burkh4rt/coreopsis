@@ -10,6 +10,7 @@ and split eICU and NU by the hospital of that first ICU stay
 import os
 import pathlib
 import shutil
+import sys
 
 import polars as pl
 
@@ -20,6 +21,10 @@ hm = (
 data_in = hm / "data" / "CLIF"
 data_out = hm / "users" / "burkh4rt" / "data-raw"
 vers = "2.1"
+
+# datasets named on the command line (e.g. eicu-420-2.1-icu) are the only ones rebuilt;
+# with none named, every dataset is
+only, done = set(sys.argv[1:]), set()
 
 
 def get_cohort(df_hosp: pl.LazyFrame, df_adt: pl.LazyFrame, h_name: str):
@@ -86,6 +91,8 @@ def prep_file(f: pathlib.Path, df_cohort: pl.LazyFrame, out_dir: pathlib.Path):
 
 
 for h in ("Amsterdam", "eICU", "MIMIC", "NU", "RUSH", "UCMC"):
+    if only and h not in ("eICU", "NU") and f"{h}-{vers}-icu" not in only:
+        continue
     data_h = data_in / f"{h}-{vers}-procd"
     df_cohort = (
         get_cohort(
@@ -106,6 +113,8 @@ for h in ("Amsterdam", "eICU", "MIMIC", "NU", "RUSH", "UCMC"):
             .to_list()
         )
         for hi in h_list:
+            if only and f"{hi}-{vers}-icu" not in only:
+                continue
             (data_out / f"{hi}-{vers}-icu").mkdir(exist_ok=True)
             for f in data_h.glob("*.parquet"):
                 prep_file(
@@ -113,7 +122,12 @@ for h in ("Amsterdam", "eICU", "MIMIC", "NU", "RUSH", "UCMC"):
                     df_cohort.filter(pl.col("first_hosp") == pl.lit(hi)),
                     data_out / f"{hi}-{vers}-icu",
                 )
+            done.add(f"{hi}-{vers}-icu")
     else:
         (data_out / f"{h}-{vers}-icu").mkdir(exist_ok=True)
         for f in data_h.glob("*.parquet"):
             prep_file(f, df_cohort, data_out / f"{h}-{vers}-icu")
+        done.add(f"{h}-{vers}-icu")
+
+if only - done:
+    sys.exit(f"No such dataset: {', '.join(sorted(only - done))}")
