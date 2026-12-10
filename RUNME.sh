@@ -7,16 +7,26 @@
 
 source .venv/bin/activate
 
-export vers=3.0.0
+export vers=2.1
 export config_home=src/coreopsis/config
 
 python3 recipes/preprocessing.py
 
-export dsets=(data-raw/*-icu-3.0.0)
+export dsets=(data-raw/*-${vers}-icu)
 export dsets=("${dsets[@]#data-raw/}")
 export dsets_csv=$(printf '%s,' "${dsets[@]}")
 
-export ref=mimic-icu-3.0.0
+export ref=MIMIC-${vers}-icu
+others=()
+for ds in "${dsets[@]}"; do
+	[[ $ds != "$ref" ]] && others+=("$ds")
+done
+
+# each dataset comes in two versions, built from one collation:
+# - processed/<ds>, tokenized by the tokenizer learned on ${ref}
+# - processed/<ds>-agg, the agglomerated-vocab version, whose vocabulary starts as
+#   ${ref}'s and takes on the words new to each other dataset in turn
+dsets_agg=("${dsets[@]/%/-agg}")
 
 # collate data
 parallel --bar cocoa collate \
@@ -38,24 +48,60 @@ parallel --bar cocoa tokenize \
 	--tokenization-config ${config_home}/tokenization.yaml \
 	--tokenizer-home processed/${ref}/tokenizer.yaml \
 	--processed-data-home processed/{} \
-	::: "${dsets[@]/$ref/}" \
+	::: "${others[@]}" \
 	2>&1 | tee logs/tokenization.log
+
+# agglomerated-vocab version: link in the collated data
+for ds in "${dsets[@]}"; do
+	mkdir -p processed/${ds}-agg
+	ln -sf ../${ds}/{meds,subject_splits}.parquet processed/${ds}-agg/
+done
+
+# grow the vocabulary from ${ref}'s: each other dataset in turn keeps every word
+# so far at its token and appends the words new to its training split
+vocab=processed/${ref}/tokenizer.yaml
+for ds in "${others[@]}"; do
+	cocoa tokenize \
+		--tokenization-config ${config_home}/tokenization.yaml \
+		--append-to-vocabulary ${vocab} \
+		--processed-data-home processed/${ds}-agg \
+		2>&1 | tee logs/tokenization-agg-vocab-${ds}.log
+	vocab=processed/${ds}-agg/tokenizer.yaml
+done
+cp ${vocab} processed/vocab-${vers}-icu-agg.yaml
+
+# retokenize every dataset against the finished vocabulary, so that all share one
+# vocabulary size, as federated training, transfer between datasets, and the
+# combined dataset need; each word keeps the token the loop above gave it, and
+# bins stay each dataset's own
+parallel --bar cocoa tokenize \
+	--tokenization-config ${config_home}/tokenization.yaml \
+	--append-to-vocabulary processed/vocab-${vers}-icu-agg.yaml \
+	--processed-data-home processed/{} \
+	::: "${dsets_agg[@]}" \
+	2>&1 | tee logs/tokenization-agg.log
 
 # winnow data (prepare for inference)
 parallel --bar cocoa winnow \
 	--winnowing-config ${config_home}/winnowing.yaml \
 	--processed-data-home ./processed/{} \
-	::: "${dsets[@]}" \
+	::: "${dsets[@]}" "${dsets_agg[@]}" \
 	2>&1 | tee logs/winnowing.log
 
-# create a combined dataset
+# create a combined dataset for each version; for the agglomerated-vocab one, expect
+# warnings that the tokenizer.yaml files differ: they share their lookup, not their
+# bins or counts
 cocoa combine-datasets \
 	"${dsets[@]/#/processed/}" \
-	--output-data-dir processed/all-icu-3.0.0 \
+	--output-data-dir processed/all-${vers}-icu \
 	2>&1 | tee logs/combining.log
+cocoa combine-datasets \
+	"${dsets_agg[@]/#/processed/}" \
+	--output-data-dir processed/all-${vers}-icu-agg \
+	2>&1 | tee logs/combining-agg.log
 
-# train separate models on each dataset
-for ds in "${dsets[@]}" "all-icu-3.0.0"; do
+# train separate models on each dataset, in both versions
+for ds in "${dsets[@]}" "all-${vers}-icu" "${dsets_agg[@]}" "all-${vers}-icu-agg"; do
 	sbatch --export=ALL,ds=$ds,config_home=$config_home \
 		recipes/run_training.sh
 done

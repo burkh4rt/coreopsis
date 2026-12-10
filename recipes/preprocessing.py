@@ -2,8 +2,9 @@
 
 """
 load data,
-select patients' first hospitalizations,
-restrict to ones >=24h that involve an ICU admission in the first 24h
+select patients' first hospitalizations at age >=18,
+restrict to ones >=24h that involve an ICU admission in the first 24h,
+and split eICU and NU by the hospital of that first ICU stay
 """
 
 import os
@@ -14,16 +15,18 @@ import polars as pl
 
 hm = (
     pathlib.Path("/gpfs/data" if os.uname().nodename.startswith("cri") else "/mnt")
-    / "bbj-lab/users/burkh4rt"
+    / "bbj-lab"
 )
-data_raw = hm / "data-raw"
-vers = "3.0.0"
+data_in = hm / "data" / "CLIF"
+data_out = hm / "users" / "burkh4rt" / "data-raw"
+vers = "2.1"
 
 
 def get_cohort(df_hosp: pl.LazyFrame, df_adt: pl.LazyFrame, h_name: str):
     return (
         df_hosp.drop("__index_level_0__", strict=False)
         .drop_nulls(subset=["patient_id", "discharge_dttm", "admission_dttm"])
+        .filter(pl.col("age_at_admission") >= 18)
         .sort(pl.col("admission_dttm"))
         .group_by("patient_id")
         .first()
@@ -43,8 +46,9 @@ def get_cohort(df_hosp: pl.LazyFrame, df_adt: pl.LazyFrame, h_name: str):
             validate="1:1",
         )
         .with_columns(
-            (
-                pl.lit("eicu-" if h == "eicu" else "") + pl.col("first_hosp").cast(str)
+            (  # eICU's hospital ids are bare integers; NU's start with "nu_"
+                pl.lit("eicu-" if h_name == "eICU" else "")
+                + pl.col("first_hosp").cast(str)
             ).alias("first_hosp")
         )
         .filter(
@@ -80,11 +84,18 @@ def prep_file(f: pathlib.Path, df_cohort: pl.LazyFrame, out_dir: pathlib.Path):
             print(f"Copied {f.name}.")
 
 
-for h in ("mimic", "ucmc", "nu", "rush", "eicu"):
-    df_hosp = pl.scan_parquet(data_raw / f"{h}-{vers}" / "clif_hospitalization.parquet")
-    df_adt = pl.scan_parquet(data_raw / f"{h}-{vers}" / "clif_adt.parquet")
-    df_cohort = get_cohort(df_hosp, df_adt, h)
-    if h in ("nu", "eicu"):
+for h in ("Amsterdam", "eICU", "MIMIC", "NU", "RUSH", "UCMC"):
+    data_h = data_in / f"{h}-{vers}-procd"
+    df_cohort = (
+        get_cohort(
+            pl.scan_parquet(data_h / "clif_hospitalization.parquet"),
+            pl.scan_parquet(data_h / "clif_adt.parquet"),
+            h,
+        )
+        .collect()  # once, not again for every table joined to it
+        .lazy()
+    )
+    if h in ("eICU", "NU"):  # one dataset per hospital with >=1000 patients
         h_list = sorted(
             df_cohort.group_by("first_hosp")
             .len()
@@ -94,14 +105,14 @@ for h in ("mimic", "ucmc", "nu", "rush", "eicu"):
             .to_list()
         )
         for hi in h_list:
-            (data_raw / f"{hi}-icu-{vers}").mkdir(exist_ok=True)
-            for f in (data_raw / f"{h}-{vers}").glob("*.parquet"):
+            (data_out / f"{hi}-{vers}-icu").mkdir(exist_ok=True)
+            for f in data_h.glob("*.parquet"):
                 prep_file(
                     f,
                     df_cohort.filter(pl.col("first_hosp") == pl.lit(hi)),
-                    data_raw / f"{hi}-icu-{vers}",
+                    data_out / f"{hi}-{vers}-icu",
                 )
     else:
-        (data_raw / f"{h}-icu-{vers}").mkdir(exist_ok=True)
-        for f in (data_raw / f"{h}-{vers}").glob("*.parquet"):
-            prep_file(f, df_cohort, data_raw / f"{h}-icu-{vers}")
+        (data_out / f"{h}-{vers}-icu").mkdir(exist_ok=True)
+        for f in data_h.glob("*.parquet"):
+            prep_file(f, df_cohort, data_out / f"{h}-{vers}-icu")

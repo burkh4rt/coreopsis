@@ -184,10 +184,10 @@ live steps are:
 
 1. `recipes/preprocessing.py` carves the ICU cohort out of `data-raw/<h>-3.0.0`
    for `mimic`, `ucmc`, `nu`, `rush`, and `eicu`: each patient's first
-   hospitalization, ≥24h long, with an ICU stay starting in the first 24h. NU and
-   eICU are split by the hospital of that first ICU stay, keeping hospitals with
-   ≥1000 patients, into `data-raw/<hospital>-icu-3.0.0` (`nu_<hosp>`,
-   `eicu-<id>`); the others go to `data-raw/<h>-icu-3.0.0`.
+   hospitalization at age ≥18, ≥24h long, with an ICU stay starting in the first
+   24h. NU and eICU are split by the hospital of that first ICU stay, keeping
+   hospitals with ≥1000 patients, into `data-raw/<hospital>-icu-3.0.0`
+   (`nu_<hosp>`, `eicu-<id>`); the others go to `data-raw/<h>-icu-3.0.0`.
 2. RUNME globs `data-raw/*-icu-3.0.0` for its dataset list, then `cocoa collate`
    → `cocoa tokenize` (tokenizer learned on `ref=mimic-icu-3.0.0`, applied to the
    rest) → `cocoa winnow` → `cocoa combine-datasets` (builds
