@@ -80,7 +80,8 @@ def prep_file(f: pathlib.Path, df_cohort: pl.LazyFrame, out_dir: pathlib.Path):
             ).sink_parquet(out_dir / f.name)
             print(f"Processed {f.name} at patient-level.")
         except pl.exceptions.ColumnNotFoundError:  # a lookup table
-            shutil.copy2(f, out_dir / f.name)
+            # copyfile, not copy2: copying timestamps raises EPERM under /mnt/bbj-lab
+            shutil.copyfile(f, out_dir / f.name)
             print(f"Copied {f.name}.")
 
 

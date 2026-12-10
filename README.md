@@ -262,17 +262,19 @@ for d in data-raw output processed; do
 	ln -s /mnt/bbj-lab/users/burkh4rt/$d $d
 done
 ```
-```
-rsync -avh \
- --exclude "output" \
- --exclude "processed" \
- --exclude "data-raw" \
- --exclude "logs" \
- --exclude "wandb" \
- --exclude ".venv/" \
- --exclude ".idea/" \
- ~/Documents/chicago/coreopsis \
- bbj-lab1:~
+```sh
+for d in coreopsis cotorra cocoa; do
+	rsync -avh \
+		--exclude "output" \
+		--exclude "processed" \
+		--exclude "data-raw" \
+		--exclude "logs" \
+		--exclude "wandb" \
+		--exclude ".venv/" \
+		--exclude ".idea/" \
+		~/Documents/chicago/$d \
+		bbj-lab1:~
+done
 ```
 
 Send to randi:
@@ -282,16 +284,18 @@ for d in data-raw output processed; do
 done
 ```
 ```
-rsync -avh \
- --exclude "output" \
- --exclude "processed" \
- --exclude "data-raw" \
- --exclude "logs" \
- --exclude "wandb" \
- --exclude ".venv/" \
- --exclude ".idea/" \
- ~/Documents/chicago/coreopsis \
- randi:/gpfs/data/bbj-lab/users/burkh4rt
+for d in coreopsis cotorra cocoa; do
+	rsync -avh \
+		--exclude "output" \
+		--exclude "processed" \
+		--exclude "data-raw" \
+		--exclude "logs" \
+		--exclude "wandb" \
+		--exclude ".venv/" \
+		--exclude ".idea/" \
+		~/Documents/chicago/$d \
+		randi:/gpfs/data/bbj-lab/users/burkh4rt
+done
 ```
 
 
