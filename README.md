@@ -34,18 +34,44 @@ remains open to this day.
 
 ## Installation
 
+Install with [uv](https://docs.astral.sh/uv/). coreopsis builds on checkouts of
+cocoa and cotorra that sit beside it (`[tool.uv.sources]` in `pyproject.toml`),
+so clone all three into one directory:
+
 ```bash
+git clone git@github.com:bbj-lab/cocoa.git
+git clone git@github.com:bbj-lab/cotorra.git
 git clone git@github.com:bbj-lab/coreopsis.git
 cd coreopsis
-mkdir logs
+uv sync # add `--extra dev` for ruff
+. .venv/bin/activate
+mkdir -p logs
 # point `processed/` at the tokenized data produced by cocoa, e.g.
 # ln -s ../cocoa/processed ./processed
-python -m venv .venv
-. .venv/bin/activate
-pip install -e . \
-  --index-url https://download.pytorch.org/whl/cu128 \
-  --extra-index-url https://pypi.org/simple
 ```
+
+`uv sync` creates `.venv` with Python 3.11 and installs the versions pinned in
+`uv.lock`, with coreopsis, cocoa, and cotorra all editable. If a sibling's
+dependencies have changed since the lock was written, it updates `uv.lock` to
+match. Plain `pip install -e .` doesn't work: pip ignores `[tool.uv.sources]` and
+takes cocoa and cotorra from PyPI, whose releases need a newer `typer` than
+flower allows.
+
+On Linux, the locked torch is a CUDA 13 build, which needs an NVIDIA driver at
+version 580 or above (`nvidia-smi` reports it on a node with a GPU). For an older
+driver, install a CUDA build it supports instead. This resolves outside the lock,
+and `cu128` stops at torch 2.11:
+
+```bash
+uv venv --python 3.11
+. .venv/bin/activate
+uv pip install -e . --torch-backend cu128
+```
+
+Name the backend explicitly: on a login node without a GPU,
+`--torch-backend auto` falls back to CPU-only builds. uv caches its downloads in
+`~/.cache/uv`, and torch with its CUDA libraries takes several GB, so where home
+directories have small quotas, set `UV_CACHE_DIR` to a scratch directory first.
 
 `data-raw/`, `processed/`, and `output/` are typically symlinks to shared
 storage; `logs/` needs to exist before the first run.

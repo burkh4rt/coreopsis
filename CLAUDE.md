@@ -27,10 +27,10 @@ exists upstream but coreopsis no longer touches it.
 
 ## Environment
 
-- `.venv` in the repo root holds the virtualenv with the package installed
-  **editable** (`uv pip install -e .`). Activate with `. .venv/bin/activate`. The
-  venv is uv-made and has no `pip` of its own, so a bare `pip` after activating
-  falls through to whatever `pip` is on `PATH`.
+- `.venv` in the repo root holds the virtualenv, made by `uv sync` from
+  `uv.lock`, with the package installed **editable**. Activate with
+  `. .venv/bin/activate`. The venv is uv-made and has no `pip` of its own, so a
+  bare `pip` after activating falls through to whatever `pip` is on `PATH`.
 - `cocoa-tokenizer` and `cotorra` come from the sibling checkouts `../cocoa` and
   `../cotorra`, installed editable via `[tool.uv.sources]` in `pyproject.toml`,
   so the three repos must sit side by side. Only uv reads that table; plain
@@ -40,10 +40,16 @@ exists upstream but coreopsis no longer touches it.
   which still clears cotorra's `>=5.5.4`. `clifpy` is pinned to `2.1.0`. The
   local `.venv` can drift from all of this — check `uv pip list` before chalking
   odd behavior up to a code change.
-- To reinstall with the CUDA 12.8 torch build:
-  ```bash
-  uv pip install -e . --torch-backend cu128
-  ```
+- `uv sync` installs the lock exactly. On Linux its torch 2.15.0 is PyPI's CUDA
+  13.2 build, which needs an NVIDIA driver ≥ 580. The fallback,
+  `uv pip install -e . --torch-backend cu128`, resolves outside the lock and
+  stops at torch 2.11.0, the newest cu128 build. On a login node, name the
+  backend: `auto` finds no GPU there and picks CPU builds.
+- The lock records each sibling's whole `requires-dist`, extras included. Any
+  change to `../cocoa`'s or `../cotorra`'s dependencies, even to an extra
+  coreopsis never installs, makes `uv sync --locked` fail, and plain `uv sync`
+  rewrite `uv.lock`, until `uv lock` is rerun and committed. uv 0.13 catches
+  this; 0.9.5 (randi's) doesn't.
 
 ## Common commands
 
@@ -96,14 +102,16 @@ string; all subcommands are Flower's.
    - `n_epochs: 10` is cotorra's, not hf's: the `Loader` repeats the training
      split that many times before shuffling and packing it, while hf's
      `num_train_epochs` stays 1. One `train()` call is therefore ten passes.
-   - It evaluates and saves every 1/10th of training, keeps one checkpoint, and
-     sets `load_best_model_at_end` on `eval_loss`. cotorra makes `output-home`
-     hf's `output_dir`, so in a federated run every client writes its
-     `checkpoint-<step>` dirs (optimizer state included) into the same directory
-     as the server's `coreopsis-round-<N>` snapshots, and returns its best
-     checkpoint by tuning loss rather than its final weights. Clients that run at
-     once (one per GPU) on equal-sized shards reach the same step numbers, so
-     their checkpoints can collide.
+   - It evaluates every 1/10th of training but saves no checkpoints
+     (`save_strategy: "no"`, quoted because OmegaConf reads YAML 1.1, where a
+     bare `no` is false). hf allows `load_best_model_at_end` only with
+     checkpoints, so it is off: `cotorra train`/`tune` save the final weights as
+     `mdl-cotorra`, and federated clients return their final weights. Optuna
+     scores a trial by its **last** evaluation either way, since hf overwrites
+     the objective at each one. Until 2026-12-11 it saved every 1/10th and loaded
+     the best checkpoint by `eval_loss`; federated clients then wrote their
+     `checkpoint-<step>` dirs into the shared `output-home`, where concurrent
+     clients' could collide.
    - Under transformers 5, `from_config` takes its dtype from the base
      `meta-llama/Llama-3.2-1B` config, so the model is built and trained in
      **bf16** (weights and optimizer state; `bf16` mixed precision stays

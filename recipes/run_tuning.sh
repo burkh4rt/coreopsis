@@ -5,7 +5,7 @@
 #SBATCH --partition=bbjq
 #SBATCH --qos=bbj_priority
 #SBATCH --gres=gpu:1
-#SBATCH --time=10-00:00:00
+#SBATCH --time=3-00:00:00
 
 export HF_HUB_OFFLINE=1
 export WANDB_MODE=offline
