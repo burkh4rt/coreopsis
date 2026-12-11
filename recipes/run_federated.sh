@@ -1,14 +1,14 @@
 #!/bin/bash
 
 #SBATCH --job-name=coreopsis
-#SBATCH --output=./logs/training-%j.stdout
-#SBATCH --partition=gpuq
-#SBATCH --qos=priority
-#SBATCH --gres=gpu:4
-#SBATCH --time=12:00:00
+#SBATCH --output=./logs/FL-%j.stdout
+#SBATCH --partition=bbjq
+#SBATCH --qos=bbj_priority
+#SBATCH --gres=gpu:8
+#SBATCH --time=10-00:00:00
 
-# export HF_HUB_OFFLINE=1
-# export WANDB_MODE=offline
+export HF_HUB_OFFLINE=1
+export WANDB_MODE=offline
 
 source ~/.bashrc
 source .venv/bin/activate

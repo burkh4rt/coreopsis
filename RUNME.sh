@@ -51,10 +51,12 @@ parallel --bar cocoa tokenize \
 	::: "${others[@]}" \
 	2>&1 | tee logs/tokenization.log
 
-# agglomerated-vocab version: link in the collated data
+# agglomerated-vocab version: copy in the collated data; rm first so that a link
+# left by an earlier run is replaced rather than copied through
 for ds in "${dsets[@]}"; do
 	mkdir -p processed/${ds}-agg
-	ln -sf ../${ds}/{meds,subject_splits}.parquet processed/${ds}-agg/
+	rm -f processed/${ds}-agg/{meds,subject_splits}.parquet
+	cp processed/${ds}/{meds,subject_splits}.parquet processed/${ds}-agg/
 done
 
 # grow the vocabulary from ${ref}'s: each other dataset in turn keeps every word
@@ -103,7 +105,8 @@ cocoa combine-datasets \
 # train separate models on each dataset, in both versions
 for ds in "${dsets[@]}" "all-${vers}-icu" "${dsets_agg[@]}" "all-${vers}-icu-agg"; do
 	sbatch --export=ALL,ds=$ds,config_home=$config_home \
-		recipes/run_training.sh
+		--job-name=$ds \
+		recipes/run_tuning.sh
 done
 
 export num_server_rounds=30
